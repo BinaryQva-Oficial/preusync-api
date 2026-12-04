@@ -44,9 +44,9 @@ export async function getLatestVersion() {
   }
 
   return {
-    versionCode: 2755,
-    versionName: 'v0.99.115 Beta',
-    details: 'Puntos de actualización, resiliencia offline y corrección de votos.',
+    versionCode: 2760,
+    versionName: 'v0.99.120 Beta',
+    details: 'Última versión oficial de PreuSync v0.99.120 Beta.',
     downloadUrl: 'https://preusync.onrender.com'
   };
 }
