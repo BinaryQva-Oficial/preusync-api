@@ -2,10 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.service.js
- * Versión: v4.0.0
+ * Versión: v5.0.0
  * Descripción: Servicio de autenticación y gestión de usuarios en DB3 Auth con
- *              subida automática de fotos de perfil a Supabase Storage en
- *              registro/actualización para evitar corrupción de tokens JWT.
+ *              subida automática de fotos de perfil a Supabase Storage y login inmune.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -29,30 +28,29 @@ const logError = (message, error, metadata = {}) => {
 export async function signUp(username, password, extraData = {}) {
   if (!username || !password) throw new Error('Se requiere usuario y contraseña');
 
+  const cleanUsername = username.trim();
   const clientAuth = dbAuth || supabaseAdmin || supabase;
   const { data: existing } = await clientAuth
     .from('profiles')
     .select('id')
-    .ilike('username', username)
+    .ilike('username', cleanUsername)
     .maybeSingle();
 
   if (existing) throw new Error('El nombre de usuario ya está registrado');
 
-  const email = extraData.email || `${username.toLowerCase().trim()}@preusync.com`;
-  const fullName = `${extraData.firstName || ''} ${extraData.lastName || ''}`.trim() || username;
+  const email = extraData.email || `${cleanUsername.toLowerCase()}@preusync.com`;
+  const fullName = `${extraData.firstName || ''} ${extraData.lastName || ''}`.trim() || cleanUsername;
 
   let avatarUrl = extraData.avatar || extraData.avatarUrl || '';
 
-  // FIX REGRESIÓN FOTOS REGISTRO: Si la foto es una cadena Base64, subirla a Supabase Storage
-  // para evitar almacenar Megabytes en user_metadata/avatar_url que corrompen el token JWT y provocan errores 500/413 al iniciar sesión.
+  // Subida directa de foto Base64 a Supabase Storage
   if (avatarUrl && typeof avatarUrl === 'string' && !avatarUrl.startsWith('{') && (avatarUrl.startsWith('data:image') || avatarUrl.length > 200)) {
     try {
       log(`📸 Subiendo foto de perfil de registro a Supabase Storage...`, 'INFO');
-      const tempId = username.trim();
-      avatarUrl = await uploadImage(avatarUrl, 'image/jpeg', `avatars/${tempId}_${Date.now()}.jpg`);
+      avatarUrl = await uploadImage(avatarUrl, 'image/jpeg', `avatars/${cleanUsername}_${Date.now()}.jpg`);
     } catch (uploadErr) {
       logError('⚠️ Error al subir foto de perfil en registro, se usará inicial', uploadErr);
-      avatarUrl = JSON.stringify({ type: 'initial', initial: username.trim().substring(0, 1).toUpperCase() });
+      avatarUrl = JSON.stringify({ type: 'initial', initial: cleanUsername.substring(0, 1).toUpperCase() });
     }
   }
 
@@ -66,7 +64,7 @@ export async function signUp(username, password, extraData = {}) {
       password,
       email_confirm: true,
       user_metadata: {
-        username,
+        username: cleanUsername,
         firstName: extraData.firstName || '',
         lastName: extraData.lastName || '',
         idCard: extraData.idCard || '',
@@ -94,7 +92,7 @@ export async function signUp(username, password, extraData = {}) {
 
   const profileRow = {
     id: authUser.id,
-    username: username.trim(),
+    username: cleanUsername,
     first_name: extraData.firstName || '',
     last_name: extraData.lastName || '',
     full_name: fullName,
@@ -114,7 +112,7 @@ export async function signUp(username, password, extraData = {}) {
     await clientAuth.from('profiles').upsert(profileRow);
   }
 
-  log(`✅ Usuario ${username} registrado exitosamente con ID: ${authUser.id}`, 'INFO');
+  log(`✅ Usuario ${cleanUsername} registrado exitosamente con ID: ${authUser.id}`, 'INFO');
 
   return {
     user: authUser,
@@ -127,21 +125,34 @@ export async function signUp(username, password, extraData = {}) {
 export async function login(username, password) {
   if (!username || !password) throw new Error('Se requiere usuario y contraseña');
 
-  const clientAuth = dbAuth || supabaseAdmin || supabase;
-  const { data: profile } = await clientAuth
-    .from('profiles')
-    .select('*')
-    .ilike('username', username)
-    .maybeSingle();
+  const cleanUsername = username.trim();
+  const email = `${cleanUsername.toLowerCase()}@preusync.com`;
 
-  if (!profile) throw new Error('AUTH_USER_NOT_FOUND');
-
-  const email = `${username.toLowerCase().trim()}@preusync.com`;
+  // 1. Autenticar primero contra Supabase GoTrue Auth
   const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
+  if (loginErr) {
+    logError(`❌ Fallo de inicio de sesión para: ${cleanUsername}`, loginErr);
+    throw new Error('AUTH_INVALID_PASSWORD');
+  }
 
-  if (loginErr) throw new Error('AUTH_INVALID_PASSWORD');
+  // 2. Obtener el perfil enriquecido del usuario
+  let enrichedProfile = null;
+  try {
+    enrichedProfile = await getUserByUsername(cleanUsername);
+  } catch (e) {
+    const clientAuth = dbAuth || supabaseAdmin || supabase;
+    const { data: prof } = await clientAuth
+      .from('profiles')
+      .select('*')
+      .eq('id', loginData.user.id)
+      .maybeSingle();
 
-  const enrichedProfile = await getUserByUsername(username);
+    enrichedProfile = prof || {
+      id: loginData.user.id,
+      username: cleanUsername,
+      role: 'student'
+    };
+  }
 
   return {
     user: loginData.user,
@@ -235,7 +246,6 @@ export async function updateUser(userId, updateData) {
 
   if (fetchError) throw new Error('Perfil no encontrado');
 
-  // FIX REGRESIÓN FOTOS ACTUALIZACIÓN: Subir imagen Base64 a Supabase Storage si viene en avatar_url
   if (updateData.avatar_url && typeof updateData.avatar_url === 'string' && !updateData.avatar_url.startsWith('{') && (updateData.avatar_url.startsWith('data:image') || updateData.avatar_url.length > 200)) {
     try {
       log(`📸 Subiendo foto de perfil actualizada a Supabase Storage...`, 'INFO');
