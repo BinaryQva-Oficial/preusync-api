@@ -2,9 +2,10 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.service.js
- * Versión: v5.0.0
+ * Versión: v6.0.0
  * Descripción: Servicio de autenticación y gestión de usuarios en DB3 Auth con
- *              subida automática de fotos de perfil a Supabase Storage y login inmune.
+ *              subida automática de fotos de perfil a Supabase Storage y
+ *              resolución garantizada de perfil en login.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -135,22 +136,28 @@ export async function login(username, password) {
     throw new Error('AUTH_INVALID_PASSWORD');
   }
 
-  // 2. Obtener el perfil enriquecido del usuario
+  // 2. Obtener el perfil enriquecido del usuario desde DB3 Auth
   let enrichedProfile = null;
-  try {
-    enrichedProfile = await getUserByUsername(cleanUsername);
-  } catch (e) {
-    const clientAuth = dbAuth || supabaseAdmin || supabase;
-    const { data: prof } = await clientAuth
-      .from('profiles')
-      .select('*')
-      .eq('id', loginData.user.id)
-      .maybeSingle();
+  const clientAuth = dbAuth || supabaseAdmin || supabase;
 
-    enrichedProfile = prof || {
+  const { data: prof } = await clientAuth
+    .from('profiles')
+    .select('*')
+    .eq('id', loginData.user.id)
+    .maybeSingle();
+
+  if (prof) {
+    try {
+      enrichedProfile = await getUserByUsername(prof.username || cleanUsername);
+    } catch (e) {
+      enrichedProfile = prof;
+    }
+  } else {
+    enrichedProfile = {
       id: loginData.user.id,
       username: cleanUsername,
-      role: 'student'
+      role: loginData.user.user_metadata?.role || 'student',
+      avatar_url: loginData.user.user_metadata?.avatar || ''
     };
   }
 
@@ -169,7 +176,7 @@ export async function getUserByUsername(username) {
   const { data, error } = await clientAuth
     .from('profiles')
     .select('*')
-    .ilike('username', username)
+    .ilike('username', username.trim())
     .maybeSingle();
 
   if (error || !data) throw new Error('Usuario no encontrado');
