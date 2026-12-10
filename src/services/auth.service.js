@@ -2,15 +2,17 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.service.js
- * Versión: v3.0.0
+ * Versión: v4.0.0
  * Descripción: Servicio de autenticación y gestión de usuarios en DB3 Auth con
- *              resolución enriquecida de escuela, municipio y provincia desde DB1 Edu.
+ *              subida automática de fotos de perfil a Supabase Storage en
+ *              registro/actualización para evitar corrupción de tokens JWT.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
  */
 
 import { supabase, dbAuth, dbEdu, supabaseAdmin } from '../config/supabase.js';
+import { uploadImage } from '../utils/storage.js';
 
 const log = (message, level = 'INFO', metadata = {}) => {
   const timestamp = new Date().toISOString();
@@ -39,6 +41,21 @@ export async function signUp(username, password, extraData = {}) {
   const email = extraData.email || `${username.toLowerCase().trim()}@preusync.com`;
   const fullName = `${extraData.firstName || ''} ${extraData.lastName || ''}`.trim() || username;
 
+  let avatarUrl = extraData.avatar || extraData.avatarUrl || '';
+
+  // FIX REGRESIÓN FOTOS REGISTRO: Si la foto es una cadena Base64, subirla a Supabase Storage
+  // para evitar almacenar Megabytes en user_metadata/avatar_url que corrompen el token JWT y provocan errores 500/413 al iniciar sesión.
+  if (avatarUrl && typeof avatarUrl === 'string' && !avatarUrl.startsWith('{') && (avatarUrl.startsWith('data:image') || avatarUrl.length > 200)) {
+    try {
+      log(`📸 Subiendo foto de perfil de registro a Supabase Storage...`, 'INFO');
+      const tempId = username.trim();
+      avatarUrl = await uploadImage(avatarUrl, 'image/jpeg', `avatars/${tempId}_${Date.now()}.jpg`);
+    } catch (uploadErr) {
+      logError('⚠️ Error al subir foto de perfil en registro, se usará inicial', uploadErr);
+      avatarUrl = JSON.stringify({ type: 'initial', initial: username.trim().substring(0, 1).toUpperCase() });
+    }
+  }
+
   let authUser = null;
   let sessionToken = '';
   let refreshToken = '';
@@ -58,7 +75,7 @@ export async function signUp(username, password, extraData = {}) {
         groupId: extraData.groupId || '',
         tutee: extraData.tutee || '',
         responsibilities: extraData.responsibilities || '',
-        avatar: extraData.avatar || ''
+        avatar: avatarUrl
       }
     });
 
@@ -84,7 +101,7 @@ export async function signUp(username, password, extraData = {}) {
     id_card: extraData.idCard || '',
     role: extraData.role || 'student',
     status: 'verified',
-    avatar_url: extraData.avatar || '',
+    avatar_url: avatarUrl,
     school_id: extraData.schoolId || '',
     group_id: extraData.groupId || '',
     tutee: extraData.tutee || '',
@@ -99,9 +116,11 @@ export async function signUp(username, password, extraData = {}) {
 
   log(`✅ Usuario ${username} registrado exitosamente con ID: ${authUser.id}`, 'INFO');
 
+  const enrichedProfile = await getUserByUsername(username);
+
   return {
     user: authUser,
-    profile: profileRow,
+    profile: enrichedProfile,
     sessionToken,
     refreshToken
   };
@@ -146,7 +165,6 @@ export async function getUserByUsername(username) {
 
   if (error || !data) throw new Error('Usuario no encontrado');
 
-  // FIX PERFIL: Resolver nombres reales de escuela, municipio, provincia y grupo desde DB1 (dbEdu)
   const clientEdu = dbEdu || supabaseAdmin || supabase;
   let schoolName = '';
   let munName = '';
@@ -218,6 +236,16 @@ export async function updateUser(userId, updateData) {
     .single();
 
   if (fetchError) throw new Error('Perfil no encontrado');
+
+  // FIX REGRESIÓN FOTOS ACTUALIZACIÓN: Subir imagen Base64 a Supabase Storage si viene en avatar_url
+  if (updateData.avatar_url && typeof updateData.avatar_url === 'string' && !updateData.avatar_url.startsWith('{') && (updateData.avatar_url.startsWith('data:image') || updateData.avatar_url.length > 200)) {
+    try {
+      log(`📸 Subiendo foto de perfil actualizada a Supabase Storage...`, 'INFO');
+      updateData.avatar_url = await uploadImage(updateData.avatar_url, 'image/jpeg', `avatars/${userId}_${Date.now()}.jpg`);
+    } catch (uploadErr) {
+      logError('⚠️ Error al subir foto de perfil en actualización', uploadErr);
+    }
+  }
 
   const allowedFields = ['first_name', 'last_name', 'full_name', 'id_card', 'role', 'school_id', 'group_id', 'tutee', 'responsibilities', 'avatar_url', 'status'];
   const updated = { ...existing };
