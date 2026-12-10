@@ -116,11 +116,9 @@ export async function signUp(username, password, extraData = {}) {
 
   log(`✅ Usuario ${username} registrado exitosamente con ID: ${authUser.id}`, 'INFO');
 
-  const enrichedProfile = await getUserByUsername(username);
-
   return {
     user: authUser,
-    profile: enrichedProfile,
+    profile: profileRow,
     sessionToken,
     refreshToken
   };
