@@ -2,10 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.service.js
- * Versión: v6.0.0
+ * Versión: v7.0.0
  * Descripción: Servicio de autenticación y gestión de usuarios en DB3 Auth con
- *              subida automática de fotos de perfil a Supabase Storage y
- *              resolución garantizada de perfil en login.
+ *              login robusto mediante Service Role Key y subida de avatares.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -81,7 +80,7 @@ export async function signUp(username, password, extraData = {}) {
     if (adminErr) throw adminErr;
     authUser = adminData.user;
 
-    const { data: loginData } = await supabase.auth.signInWithPassword({ email, password });
+    const { data: loginData } = await supabaseAdmin.auth.signInWithPassword({ email, password });
     if (loginData && loginData.session) {
       sessionToken = loginData.session.access_token;
       refreshToken = loginData.session.refresh_token;
@@ -127,43 +126,49 @@ export async function login(username, password) {
   if (!username || !password) throw new Error('Se requiere usuario y contraseña');
 
   const cleanUsername = username.trim();
+
+  // 1. Verificar existencia de usuario en la tabla profiles de DB3 Auth
+  const clientAuth = dbAuth || supabaseAdmin || supabase;
+  const { data: profile } = await clientAuth
+    .from('profiles')
+    .select('*')
+    .ilike('username', cleanUsername)
+    .maybeSingle();
+
+  if (!profile) {
+    log(`⚠️ Intento de login con usuario inexistente: ${cleanUsername}`, 'WARN');
+    throw new Error('AUTH_USER_NOT_FOUND');
+  }
+
   const email = `${cleanUsername.toLowerCase()}@preusync.com`;
 
-  // 1. Autenticar primero contra Supabase GoTrue Auth
-  const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
-  if (loginErr) {
-    logError(`❌ Fallo de inicio de sesión para: ${cleanUsername}`, loginErr);
+  // 2. Autenticar contraseña usando supabaseAdmin con el Service Role Key de DB3 Auth
+  let loginData = null;
+  let loginErr = null;
+
+  try {
+    const res = await supabaseAdmin.auth.signInWithPassword({ email, password });
+    loginData = res.data;
+    loginErr = res.error;
+  } catch (e) {
+    loginErr = e;
+  }
+
+  if (loginErr || !loginData || !loginData.session) {
+    logError(`❌ Contraseña incorrecta para usuario: ${cleanUsername}`, loginErr);
     throw new Error('AUTH_INVALID_PASSWORD');
   }
 
-  // 2. Obtener el perfil enriquecido del usuario desde DB3 Auth
   let enrichedProfile = null;
-  const clientAuth = dbAuth || supabaseAdmin || supabase;
-
-  const { data: prof } = await clientAuth
-    .from('profiles')
-    .select('*')
-    .eq('id', loginData.user.id)
-    .maybeSingle();
-
-  if (prof) {
-    try {
-      enrichedProfile = await getUserByUsername(prof.username || cleanUsername);
-    } catch (e) {
-      enrichedProfile = prof;
-    }
-  } else {
-    enrichedProfile = {
-      id: loginData.user.id,
-      username: cleanUsername,
-      role: loginData.user.user_metadata?.role || 'student',
-      avatar_url: loginData.user.user_metadata?.avatar || ''
-    };
+  try {
+    enrichedProfile = await getUserByUsername(cleanUsername);
+  } catch (e) {
+    enrichedProfile = profile;
   }
 
   return {
     user: loginData.user,
-    profile: enrichedProfile,
+    profile: enrichedProfile || profile,
     sessionToken: loginData.session.access_token,
     refreshToken: loginData.session.refresh_token
   };
@@ -292,7 +297,7 @@ export async function updateUser(userId, updateData) {
 export async function refreshSession(refreshToken) {
   if (!refreshToken) throw new Error('Token de refresco obligatorio');
 
-  const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
+  const { data, error } = await supabaseAdmin.auth.refreshSession({ refresh_token: refreshToken });
   if (error) throw new Error('Sesión expirada o inválida');
 
   return {
@@ -315,7 +320,7 @@ export async function checkUsernameExists(username) {
 
 export async function verifyPassword(username, password) {
   const email = `${username.toLowerCase().trim()}@preusync.com`;
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabaseAdmin.auth.signInWithPassword({ email, password });
   if (error || !data.user) throw new Error('Contraseña incorrecta');
   return true;
 }
