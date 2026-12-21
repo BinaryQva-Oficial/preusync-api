@@ -114,7 +114,7 @@ export async function addPost(postData, userId) {
   if (postData.imageBase64 && postData.imageBase64.trim()) {
     try {
       const filePath = `posts/${userId}/${Date.now()}.jpg`;
-      imageUrl = await uploadImage(postData.imageBase64, postData.mimetype || 'image/jpeg', filePath);
+      imageUrl = await uploadImage(postData.imageBase64, postData.mimetype || 'image/jpeg', filePath, dbCommunity);
     } catch (err) {
       logError('Error al subir imagen del post, se omite', err);
     }

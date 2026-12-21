@@ -44,7 +44,7 @@ export async function addEphemeris(ephemerisData, userId) {
   if (ephemerisData.imageBase64 && ephemerisData.imageBase64.trim()) {
     try {
       const filePath = `ephemeris/${userId}/${Date.now()}.jpg`;
-      imageUrl = await uploadImage(ephemerisData.imageBase64, ephemerisData.mimetype || 'image/jpeg', filePath);
+      imageUrl = await uploadImage(ephemerisData.imageBase64, ephemerisData.mimetype || 'image/jpeg', filePath, dbEphemeris);
     } catch (err) {
       logError('Fallo al subir imagen de efeméride, continuando sin ella', err);
     }

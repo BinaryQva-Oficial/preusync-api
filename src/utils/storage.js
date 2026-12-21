@@ -23,7 +23,7 @@ const logError = (message, error, metadata = {}) => {
 };
 
 const BUCKET_NAME = 'user-files';
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // Límite de 10MB por archivo.
+const MAX_FILE_SIZE = 6 * 1024 * 1024; // Límite estricto de 6MB por archivo.
 
 /**
  * Sube una imagen codificada en base64 al almacenamiento en la nube usando el cliente de servicio admin.

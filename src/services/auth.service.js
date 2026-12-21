@@ -46,8 +46,8 @@ export async function signUp(username, password, extraData = {}) {
   // Subida directa de foto Base64 a Supabase Storage
   if (avatarUrl && typeof avatarUrl === 'string' && !avatarUrl.startsWith('{') && (avatarUrl.startsWith('data:image') || avatarUrl.length > 200)) {
     try {
-      log(`📸 Subiendo foto de perfil de registro a Supabase Storage...`, 'INFO');
-      avatarUrl = await uploadImage(avatarUrl, 'image/jpeg', `avatars/${cleanUsername}_${Date.now()}.jpg`);
+      log(`📸 Subiendo foto de perfil de registro a Supabase Storage DB3 Auth...`, 'INFO');
+      avatarUrl = await uploadImage(avatarUrl, 'image/jpeg', `avatars/${cleanUsername}_${Date.now()}.jpg`, dbAuth);
     } catch (uploadErr) {
       logError('⚠️ Error al subir foto de perfil en registro, se usará inicial', uploadErr);
       avatarUrl = JSON.stringify({ type: 'initial', initial: cleanUsername.substring(0, 1).toUpperCase() });
@@ -260,8 +260,8 @@ export async function updateUser(userId, updateData) {
 
   if (updateData.avatar_url && typeof updateData.avatar_url === 'string' && !updateData.avatar_url.startsWith('{') && (updateData.avatar_url.startsWith('data:image') || updateData.avatar_url.length > 200)) {
     try {
-      log(`📸 Subiendo foto de perfil actualizada a Supabase Storage...`, 'INFO');
-      updateData.avatar_url = await uploadImage(updateData.avatar_url, 'image/jpeg', `avatars/${userId}_${Date.now()}.jpg`);
+      log(`📸 Subiendo foto de perfil actualizada a Supabase Storage DB3 Auth...`, 'INFO');
+      updateData.avatar_url = await uploadImage(updateData.avatar_url, 'image/jpeg', `avatars/${userId}_${Date.now()}.jpg`, dbAuth);
     } catch (uploadErr) {
       logError('⚠️ Error al subir foto de perfil en actualización', uploadErr);
     }

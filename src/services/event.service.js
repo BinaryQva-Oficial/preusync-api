@@ -39,7 +39,7 @@ export async function addEvent(eventData, userId) {
   if (eventData.imageBase64 && eventData.imageBase64.trim()) {
     try {
       const filePath = `events/${userId}/${Date.now()}.jpg`;
-      imageUrl = await uploadImage(eventData.imageBase64, eventData.mimetype || 'image/jpeg', filePath);
+      imageUrl = await uploadImage(eventData.imageBase64, eventData.mimetype || 'image/jpeg', filePath, dbNews);
     } catch (err) {
       logError('Fallo al subir imagen del evento, continuando sin ella', err);
     }

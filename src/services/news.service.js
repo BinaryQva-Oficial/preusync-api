@@ -38,7 +38,7 @@ export async function addNews(newsData, userId) {
   if (newsData.imageBase64 && newsData.imageBase64.trim()) {
     try {
       const filePath = `news/${userId}/${Date.now()}.jpg`;
-      imageUrl = await uploadImage(newsData.imageBase64, newsData.mimetype || 'image/jpeg', filePath);
+      imageUrl = await uploadImage(newsData.imageBase64, newsData.mimetype || 'image/jpeg', filePath, dbNews);
     } catch (err) {
       logError('Fallo en la subida de imagen, se continuará sin ella', err);
     }
