@@ -2,9 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.js
- * Versión: v4.0.0
- * Descripción: Middleware de autenticación con verificación estricta e inquebrantable
- *              de caducidad JWT (exp) y estructura de token.
+ * Versión: v5.0.0
+ * Descripción: Middleware de autenticación con verificación inquebrantable de
+ *              firma digital, expiración JWT (exp) y revogación en Supabase Auth.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -70,29 +70,33 @@ export async function authenticate(req, res, next) {
   try {
     let user = null;
 
-    // 2. Validación con GoTrue API de Supabase
+    // 2. Validación obligatoria con GoTrue API de Supabase (verifica firma digital y revogación)
+    let authErr = null;
     try {
-      const { data: authData, error: authErr } = await supabase.auth.getUser(token);
+      const { data: authData, error } = await supabase.auth.getUser(token);
+      authErr = error;
       if (!authErr && authData && authData.user) {
         user = authData.user;
       }
-    } catch (e) {}
+    } catch (e) {
+      authErr = e;
+    }
 
-    // 3. Fallback de decodificación JWT local
-    if (!user && payload && payload.sub) {
+    // 3. Fallback de decodificación JWT local ÚNICAMENTE si el servidor de Supabase estuvo inalcanzable (5xx / red)
+    if (!user && authErr && (authErr.status >= 500 || authErr.message?.includes('fetch failed'))) {
       const now = Math.floor(Date.now() / 1000);
-      if (!payload.exp || payload.exp + 300 >= now) {
+      if (payload && payload.sub && (!payload.exp || payload.exp + 300 >= now)) {
         user = {
           id: payload.sub,
           email: payload.email || `${payload.sub}@preusync.com`,
           user_metadata: payload.user_metadata || {}
         };
-        log(`ℹ️ Usuario decodificado via JWT local para: ${user.id}`, 'INFO');
+        log(`ℹ️ Fallback por caída de Supabase: Usuario decodificado para: ${user.id}`, 'WARN');
       }
     }
 
     if (!user) {
-      log('❌ Falló la autenticación del token', 'WARN');
+      log('❌ Token no autorizado por Supabase GoTrue Auth', 'WARN', { path: req.path });
       return res.status(401).json({ success: false, error: 'Autenticación fallida o token expirado' });
     }
 
@@ -162,12 +166,16 @@ export async function optionalAuthenticate(req, res, next) {
       }
 
       let user = null;
+      let authErr = null;
       try {
-        const { data: authData } = await supabase.auth.getUser(token);
-        if (authData && authData.user) user = authData.user;
-      } catch (e) {}
+        const { data: authData, error } = await supabase.auth.getUser(token);
+        authErr = error;
+        if (!authErr && authData && authData.user) user = authData.user;
+      } catch (e) {
+        authErr = e;
+      }
 
-      if (!user && payload && payload.sub) {
+      if (!user && authErr && (authErr.status >= 500 || authErr.message?.includes('fetch failed')) && payload && payload.sub) {
         const now = Math.floor(Date.now() / 1000);
         if (!payload.exp || payload.exp + 300 >= now) {
           user = { id: payload.sub, email: payload.email || '', user_metadata: payload.user_metadata || {} };
