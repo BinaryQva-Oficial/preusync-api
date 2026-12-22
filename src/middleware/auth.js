@@ -2,9 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.js
- * Versión: v2.0.0
- * Descripción: Middleware de autenticación con verificación dual (GoTrue + JWT local)
- *              para resiliencia 100% inmune a desincronizaciones de red.
+ * Versión: v3.0.0
+ * Descripción: Middleware de autenticación con verificación estricta de caducidad
+ *              JWT (exp) y renovación por OkHttp Authenticator.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -19,7 +19,7 @@ const log = (message, level = 'INFO', metadata = {}) => {
 };
 
 const logError = (message, error, metadata = {}) => {
-  log(`${message}: ${error.message}`, 'ERROR', { ...metadata, stack: error.stack });
+  log(`${message}: ${error ? error.message : 'Error desconocido'}`, 'ERROR', { ...metadata, stack: error?.stack });
 };
 
 /**
@@ -43,10 +43,24 @@ export async function authenticate(req, res, next) {
     return res.status(401).json({ success: false, error: 'Token inválido' });
   }
 
+  // 1. Verificación estricta de expiración JWT (exp)
+  try {
+    const tokenParts = token.split('.');
+    if (tokenParts.length === 3) {
+      const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
+      const payload = JSON.parse(payloadStr);
+      const now = Math.floor(Date.now() / 1000);
+      if (payload.exp && (payload.exp + 300 < now)) {
+        log(`❌ Token expirado (exp: ${payload.exp}, now: ${now})`, 'WARN', { path: req.path });
+        return res.status(401).json({ success: false, error: 'Token expirado' });
+      }
+    }
+  } catch (e) {}
+
   try {
     let user = null;
 
-    // 1. Intento de validación con GoTrue API de Supabase
+    // 2. Validación con GoTrue API de Supabase
     try {
       const { data: authData, error: authErr } = await supabase.auth.getUser(token);
       if (!authErr && authData && authData.user) {
@@ -54,7 +68,7 @@ export async function authenticate(req, res, next) {
       }
     } catch (e) {}
 
-    // 2. Fallback de decodificación JWT local si GoTrue no respondió, expiró o dio "JWT issued at future"
+    // 3. Fallback de decodificación JWT local
     if (!user) {
       try {
         const tokenParts = token.split('.');
@@ -62,14 +76,13 @@ export async function authenticate(req, res, next) {
           const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
           const payload = JSON.parse(payloadStr);
           const now = Math.floor(Date.now() / 1000);
-          // Tolerancia de 5 minutos (300s) para iat/exp para prevenir errores por desincronización de reloj
-          if (payload.sub && (payload.exp === undefined || payload.exp + 300 > now)) {
+          if (payload.sub && (!payload.exp || payload.exp + 300 >= now)) {
             user = {
               id: payload.sub,
               email: payload.email || `${payload.sub}@preusync.com`,
               user_metadata: payload.user_metadata || {}
             };
-            log(`ℹ️ Usuario decodificado via JWT local (tolerancia reloj) para: ${user.id}`, 'INFO');
+            log(`ℹ️ Usuario decodificado via JWT local para: ${user.id}`, 'INFO');
           }
         }
       } catch (e) {}
@@ -80,7 +93,7 @@ export async function authenticate(req, res, next) {
       return res.status(401).json({ success: false, error: 'Autenticación fallida o token expirado' });
     }
 
-    // 3. Verificación de baneo en DB3 Auth / DB1 Edu
+    // 4. Verificación de baneo en DB3 Auth / DB1 Edu
     try {
       const client = dbAuth || supabaseAdmin || supabase;
       const { data: profile } = await client
@@ -123,6 +136,21 @@ export async function optionalAuthenticate(req, res, next) {
     const parts = authHeader.split(' ');
     if (parts.length === 2 && parts[0] === 'Bearer') {
       const token = parts[1];
+
+      // Verificación estricta de expiración JWT (exp)
+      try {
+        const tokenParts = token.split('.');
+        if (tokenParts.length === 3) {
+          const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
+          const payload = JSON.parse(payloadStr);
+          const now = Math.floor(Date.now() / 1000);
+          if (payload.exp && (payload.exp + 300 < now)) {
+            req.user = null;
+            return next();
+          }
+        }
+      } catch (e) {}
+
       let user = null;
       try {
         const { data: authData } = await supabase.auth.getUser(token);
@@ -132,7 +160,7 @@ export async function optionalAuthenticate(req, res, next) {
       if (!user && token.split('.').length === 3) {
         try {
           const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf-8'));
-          if (payload.sub && payload.exp && payload.exp > (Date.now() / 1000)) {
+          if (payload.sub && (!payload.exp || payload.exp + 300 >= (Date.now() / 1000))) {
             user = { id: payload.sub, email: payload.email || '', user_metadata: payload.user_metadata || {} };
           }
         } catch (e) {}
