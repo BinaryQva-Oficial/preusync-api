@@ -2,9 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.js
- * Versión: v3.1.0
- * Descripción: Middleware de autenticación con verificación estricta de caducidad
- *              JWT (exp) usando decodificación 'base64url' sin omisión de errores.
+ * Versión: v4.0.0
+ * Descripción: Middleware de autenticación con verificación estricta e inquebrantable
+ *              de caducidad JWT (exp) y estructura de token.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -43,20 +43,28 @@ export async function authenticate(req, res, next) {
     return res.status(401).json({ success: false, error: 'Token inválido' });
   }
 
-  // 1. Verificación estricta de expiración JWT (exp) con decodificación 'base64url'
+  // 1. Verificación estricta de expiración JWT (exp) y estructura
+  let payload = null;
   try {
     const tokenParts = token.split('.');
-    if (tokenParts.length === 3) {
-      const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
-      const payload = JSON.parse(payloadStr);
-      const now = Math.floor(Date.now() / 1000);
-      if (payload.exp && (payload.exp + 300 < now)) {
-        log(`❌ Token expirado (exp: ${payload.exp}, now: ${now})`, 'WARN', { path: req.path });
-        return res.status(401).json({ success: false, error: 'Token expirado' });
-      }
+    if (tokenParts.length !== 3) {
+      return res.status(401).json({ success: false, error: 'Formato de token no soportado' });
+    }
+
+    let base64Payload = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (base64Payload.length % 4 !== 0) base64Payload += '=';
+
+    const payloadStr = Buffer.from(base64Payload, 'base64').toString('utf-8');
+    payload = JSON.parse(payloadStr);
+
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp && (payload.exp + 300 < now)) {
+      log(`❌ Token expirado (exp: ${payload.exp}, now: ${now})`, 'WARN', { path: req.path });
+      return res.status(401).json({ success: false, error: 'Token expirado' });
     }
   } catch (e) {
-    logError('Error al decodificar JWT payload', e);
+    logError('❌ Error al decodificar JWT payload', e);
+    return res.status(401).json({ success: false, error: 'Estructura de token corrupta o inválida' });
   }
 
   try {
@@ -71,23 +79,16 @@ export async function authenticate(req, res, next) {
     } catch (e) {}
 
     // 3. Fallback de decodificación JWT local
-    if (!user) {
-      try {
-        const tokenParts = token.split('.');
-        if (tokenParts.length === 3) {
-          const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
-          const payload = JSON.parse(payloadStr);
-          const now = Math.floor(Date.now() / 1000);
-          if (payload.sub && (!payload.exp || payload.exp + 300 >= now)) {
-            user = {
-              id: payload.sub,
-              email: payload.email || `${payload.sub}@preusync.com`,
-              user_metadata: payload.user_metadata || {}
-            };
-            log(`ℹ️ Usuario decodificado via JWT local para: ${user.id}`, 'INFO');
-          }
-        }
-      } catch (e) {}
+    if (!user && payload && payload.sub) {
+      const now = Math.floor(Date.now() / 1000);
+      if (!payload.exp || payload.exp + 300 >= now) {
+        user = {
+          id: payload.sub,
+          email: payload.email || `${payload.sub}@preusync.com`,
+          user_metadata: payload.user_metadata || {}
+        };
+        log(`ℹ️ Usuario decodificado via JWT local para: ${user.id}`, 'INFO');
+      }
     }
 
     if (!user) {
@@ -139,19 +140,26 @@ export async function optionalAuthenticate(req, res, next) {
     if (parts.length === 2 && parts[0] === 'Bearer') {
       const token = parts[1];
 
-      // Verificación estricta de expiración JWT (exp)
+      let payload = null;
       try {
         const tokenParts = token.split('.');
         if (tokenParts.length === 3) {
-          const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
-          const payload = JSON.parse(payloadStr);
+          let base64Payload = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/');
+          while (base64Payload.length % 4 !== 0) base64Payload += '=';
+
+          const payloadStr = Buffer.from(base64Payload, 'base64').toString('utf-8');
+          payload = JSON.parse(payloadStr);
+
           const now = Math.floor(Date.now() / 1000);
           if (payload.exp && (payload.exp + 300 < now)) {
             req.user = null;
             return next();
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        req.user = null;
+        return next();
+      }
 
       let user = null;
       try {
@@ -159,13 +167,11 @@ export async function optionalAuthenticate(req, res, next) {
         if (authData && authData.user) user = authData.user;
       } catch (e) {}
 
-      if (!user && token.split('.').length === 3) {
-        try {
-          const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf-8'));
-          if (payload.sub && (!payload.exp || payload.exp + 300 >= (Date.now() / 1000))) {
-            user = { id: payload.sub, email: payload.email || '', user_metadata: payload.user_metadata || {} };
-          }
-        } catch (e) {}
+      if (!user && payload && payload.sub) {
+        const now = Math.floor(Date.now() / 1000);
+        if (!payload.exp || payload.exp + 300 >= now) {
+          user = { id: payload.sub, email: payload.email || '', user_metadata: payload.user_metadata || {} };
+        }
       }
 
       if (user) req.user = { id: user.id, email: user.email, ...user };
