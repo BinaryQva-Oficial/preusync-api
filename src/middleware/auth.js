@@ -2,9 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.js
- * Versión: v3.0.0
+ * Versión: v3.1.0
  * Descripción: Middleware de autenticación con verificación estricta de caducidad
- *              JWT (exp) y renovación por OkHttp Authenticator.
+ *              JWT (exp) usando decodificación 'base64url' sin omisión de errores.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -43,11 +43,11 @@ export async function authenticate(req, res, next) {
     return res.status(401).json({ success: false, error: 'Token inválido' });
   }
 
-  // 1. Verificación estricta de expiración JWT (exp)
+  // 1. Verificación estricta de expiración JWT (exp) con decodificación 'base64url'
   try {
     const tokenParts = token.split('.');
     if (tokenParts.length === 3) {
-      const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
+      const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
       const payload = JSON.parse(payloadStr);
       const now = Math.floor(Date.now() / 1000);
       if (payload.exp && (payload.exp + 300 < now)) {
@@ -55,7 +55,9 @@ export async function authenticate(req, res, next) {
         return res.status(401).json({ success: false, error: 'Token expirado' });
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    logError('Error al decodificar JWT payload', e);
+  }
 
   try {
     let user = null;
@@ -73,7 +75,7 @@ export async function authenticate(req, res, next) {
       try {
         const tokenParts = token.split('.');
         if (tokenParts.length === 3) {
-          const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
+          const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
           const payload = JSON.parse(payloadStr);
           const now = Math.floor(Date.now() / 1000);
           if (payload.sub && (!payload.exp || payload.exp + 300 >= now)) {
@@ -141,7 +143,7 @@ export async function optionalAuthenticate(req, res, next) {
       try {
         const tokenParts = token.split('.');
         if (tokenParts.length === 3) {
-          const payloadStr = Buffer.from(tokenParts[1], 'base64').toString('utf-8');
+          const payloadStr = Buffer.from(tokenParts[1], 'base64url').toString('utf-8');
           const payload = JSON.parse(payloadStr);
           const now = Math.floor(Date.now() / 1000);
           if (payload.exp && (payload.exp + 300 < now)) {
@@ -159,7 +161,7 @@ export async function optionalAuthenticate(req, res, next) {
 
       if (!user && token.split('.').length === 3) {
         try {
-          const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf-8'));
+          const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf-8'));
           if (payload.sub && (!payload.exp || payload.exp + 300 >= (Date.now() / 1000))) {
             user = { id: payload.sub, email: payload.email || '', user_metadata: payload.user_metadata || {} };
           }
