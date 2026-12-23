@@ -223,7 +223,8 @@ router.post('/posts', authenticate, async (req, res) => {
 
 const handleDeletePost = async (req, res) => {
   try {
-    const data = await postService.deletePost(req.params.id, req.user.id);
+    const role = req.user?.user_metadata?.role || req.user?.role || 'student';
+    const data = await postService.deletePost(req.params.id, req.user.id, role);
     res.json({ success: true, data });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });

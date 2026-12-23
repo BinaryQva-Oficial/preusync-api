@@ -268,7 +268,7 @@ export async function getUserStats(userId) {
   };
 }
 
-export async function deletePost(postId, userId) {
+export async function deletePost(postId, userId, userRole = 'student') {
   const client = dbCommunity || supabaseAdmin || supabase;
   const { data: post, error: fetchError } = await client
     .from('posts')
@@ -277,7 +277,14 @@ export async function deletePost(postId, userId) {
     .maybeSingle();
 
   if (fetchError || !post) throw new Error('Publicación inexistente');
-  if (post.author_id !== userId) throw new Error('No tienes permiso para eliminar esta publicación');
+
+  const isOwner = post.author_id === userId;
+  const isAdmin = userRole === 'admin' || userRole === 'staff';
+  const isUnassigned = !post.author_id;
+
+  if (!isOwner && !isAdmin && !isUnassigned) {
+    throw new Error('No tienes permiso para eliminar esta publicación');
+  }
 
   const { error } = await client.from('posts').delete().eq('id', postId);
   if (error) {
