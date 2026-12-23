@@ -2,9 +2,9 @@
  * ============================================================================
  * Proyecto: PreuSync API
  * Archivo: auth.js
- * Versión: v5.0.0
- * Descripción: Middleware de autenticación con verificación inquebrantable de
- *              firma digital, expiración JWT (exp) y revogación en Supabase Auth.
+ * Versión: v6.0.0
+ * Descripción: Middleware de autenticación con verificación estricta usando
+ *              supabaseAdmin (DB3 Auth) para validación impecable de tokens.
  * Autor: JiroxDEV
  * Licensed under the GNU Affero General Public License v3
  * ============================================================================
@@ -70,10 +70,11 @@ export async function authenticate(req, res, next) {
   try {
     let user = null;
 
-    // 2. Validación obligatoria con GoTrue API de Supabase (verifica firma digital y revogación)
+    // 2. Validación obligatoria con supabaseAdmin GoTrue API de DB3 Auth
     let authErr = null;
     try {
-      const { data: authData, error } = await supabase.auth.getUser(token);
+      const client = supabaseAdmin || supabase;
+      const { data: authData, error } = await client.auth.getUser(token);
       authErr = error;
       if (!authErr && authData && authData.user) {
         user = authData.user;
@@ -100,7 +101,7 @@ export async function authenticate(req, res, next) {
       return res.status(401).json({ success: false, error: 'Autenticación fallida o token expirado' });
     }
 
-    // 4. Verificación de baneo en DB3 Auth / DB1 Edu
+    // 4. Verificación de baneo en DB3 Auth
     try {
       const client = dbAuth || supabaseAdmin || supabase;
       const { data: profile } = await client
@@ -168,7 +169,8 @@ export async function optionalAuthenticate(req, res, next) {
       let user = null;
       let authErr = null;
       try {
-        const { data: authData, error } = await supabase.auth.getUser(token);
+        const client = supabaseAdmin || supabase;
+        const { data: authData, error } = await client.auth.getUser(token);
         authErr = error;
         if (!authErr && authData && authData.user) user = authData.user;
       } catch (e) {
