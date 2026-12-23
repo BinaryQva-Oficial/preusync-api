@@ -223,13 +223,20 @@ router.post('/posts', authenticate, async (req, res) => {
 
 const handleDeletePost = async (req, res) => {
   try {
-    const role = req.user?.user_metadata?.role || req.user?.role || 'student';
-    const data = await postService.deletePost(req.params.id, req.user.id, role);
+    const userId = req.user?.id || req.body?.userId;
+    if (!userId) {
+      return res.status(401).json({ success: false, error: 'Autenticación requerida para eliminar esta publicación' });
+    }
+    const role = req.user?.user_metadata?.role || req.user?.role || req.body?.role || 'student';
+    const data = await postService.deletePost(req.params.id, userId, role);
     res.json({ success: true, data });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }
 };
+
+router.delete('/posts/:id', optionalAuthenticate, handleDeletePost);
+router.post('/posts/:id/delete', optionalAuthenticate, handleDeletePost);
 
 router.get('/posts/:id', optionalAuthenticate, async (req, res) => {
   try {
